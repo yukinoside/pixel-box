@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         B 站资源下载器 · 本地助手
-// @namespace    bili-resource-downloader
-// @version      0.3.1
-// @match        https://yukinoside.github.io/BiliResourceDownloader-web/*
+// @name         Pixel Box · 本地助手
+// @namespace    pixel-box
+// @version      0.3.2
+// @match        https://yukinoside.github.io/pixel-box/*
 // @match        http://localhost:5173/*
 // @match        http://127.0.0.1:5173/*
 // @match        http://localhost:4173/*
@@ -24,7 +24,7 @@
   const local = /^http:\/\/(localhost|127\.0\.0\.1):(5173|4173)$/.test(location.origin)
   const pages =
     location.origin === 'https://yukinoside.github.io' &&
-    location.pathname.startsWith('/BiliResourceDownloader-web/')
+    location.pathname.startsWith('/pixel-box/')
   if (!local && !pages) return
   const paths = new Set([
     '/x/web-interface/view',
