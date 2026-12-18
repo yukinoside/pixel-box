@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixel Box · 本地助手
 // @namespace    pixel-box
-// @version      0.3.2
+// @version      0.3.3
 // @match        https://yukinoside.github.io/pixel-box/*
 // @match        http://localhost:5173/*
 // @match        http://127.0.0.1:5173/*
@@ -21,7 +21,9 @@
 // @noframes
 // ==/UserScript==
 ;(() => {
-  const local = /^http:\/\/(localhost|127\.0\.0\.1):(5173|4173)$/.test(location.origin)
+  const local = /^http:\/\/(localhost|127\.0\.0\.1):(5173|4173)$/.test(
+    location.origin,
+  )
   const pages =
     location.origin === 'https://yukinoside.github.io' &&
     location.pathname.startsWith('/pixel-box/')
@@ -64,6 +66,7 @@
     }
     let finished = false
     const reply = (data, error) => {
+      if (finished) return
       finished = true
       active.delete(msg.id)
       pageWindow.postMessage(
@@ -90,58 +93,101 @@
         !(api || media || short)
       )
         throw Error()
-      const headers = { Referer: 'https://www.bilibili.com/' }
       const offset = msg.offset
-      if (media && Number.isSafeInteger(offset) && offset >= 0) {
-        headers.Range = 'bytes=' + offset + '-' + (offset + 4194303)
-      }
-      const handle = GM_xmlhttpRequest({
-        method: 'GET',
-        url: u.href,
-        anonymous: !api,
-        timeout: 60000,
-        headers,
-        responseType: media ? 'arraybuffer' : 'text',
-        onload: (r) => {
-          if (headers.Range && r.status === 206) {
-            const range = /^content-range:\s*bytes (\d+)-(\d+)\/(\d+)/im.exec(
-              r.responseHeaders,
-            )
-            if (
-              !range ||
-              Number(range[1]) !== offset ||
-              Number(range[2]) - offset + 1 !== r.response.byteLength ||
-              Number(range[2]) >= Number(range[3])
-            ) {
-              return reply(null, '资源分段响应无效')
-            }
-            return reply({ bytes: r.response, total: Number(range[3]) })
-          }
-          if (headers.Range && offset > 0) return reply(null, '资源分段中断')
-          if (r.status !== 200) return reply(null, '请求失败 HTTP ' + r.status)
-          if (short) return reply(r.finalUrl)
-          if (media) return reply(r.response)
-          try {
-            const result = JSON.parse(r.responseText)
-            if (u.pathname === '/x/web-interface/nav')
-              result.data = {
-                wbi_img: result.data?.wbi_img,
-                isLogin: result.data?.isLogin,
-                uname: result.data?.uname,
-              }
-            reply(result)
-          } catch {
-            reply(null, '接口未返回有效 JSON')
-          }
+      const video = media && /\.(mp4|webm|flv)$/i.test(u.pathname)
+      let handle
+      active.set(msg.id, {
+        abort() {
+          finished = true
+          handle?.abort()
         },
-        onerror: (err) =>
-          reply(
-            null,
-            `网络错误（${u.hostname}）${err?.error ? ' · ' + err.error : ''}，请检查脚本授权或网络`,
-          ),
-        ontimeout: () => reply(null, '请求超时'),
       })
-      if (!finished && handle) active.set(msg.id, handle)
+
+      function send(desktop) {
+        const headers = desktop
+          ? { 'User-Agent': '111' }
+          : { Referer: 'https://www.bilibili.com/' }
+        if (media && Number.isSafeInteger(offset) && offset >= 0) {
+          headers.Range = 'bytes=' + offset + '-' + (offset + 4194303)
+        }
+        let settled = false
+        function complete(data, error) {
+          if (finished || settled) return
+          settled = true
+          if (error && video && !desktop) return send(true)
+          reply(data, error)
+        }
+        try {
+          const current = GM_xmlhttpRequest({
+            method: 'GET',
+            url: u.href,
+            anonymous: !api,
+            // Both video attempts share the page bridge's 65 second timeout.
+            timeout: video ? 30000 : 60000,
+            headers,
+            responseType: media ? 'arraybuffer' : 'text',
+            onload: (r) => {
+              if (
+                video &&
+                (!r.response?.byteLength ||
+                  /^content-type:\s*(text\/|application\/(json|xml))/im.test(
+                    r.responseHeaders,
+                  ))
+              ) {
+                return complete(
+                  null,
+                  r.status === 200
+                    ? '未收到有效视频数据'
+                    : '请求失败 HTTP ' + r.status,
+                )
+              }
+              if (headers.Range && r.status === 206) {
+                const range =
+                  /^content-range:\s*bytes (\d+)-(\d+)\/(\d+)/im.exec(
+                    r.responseHeaders,
+                  )
+                if (
+                  !range ||
+                  Number(range[1]) !== offset ||
+                  Number(range[2]) - offset + 1 !== r.response.byteLength ||
+                  Number(range[2]) >= Number(range[3])
+                ) {
+                  return complete(null, '资源分段响应无效')
+                }
+                return complete({ bytes: r.response, total: Number(range[3]) })
+              }
+              if (headers.Range && offset > 0)
+                return complete(null, '资源分段中断')
+              if (r.status !== 200)
+                return complete(null, '请求失败 HTTP ' + r.status)
+              if (short) return complete(r.finalUrl)
+              if (media) return complete(r.response)
+              try {
+                const result = JSON.parse(r.responseText)
+                if (u.pathname === '/x/web-interface/nav')
+                  result.data = {
+                    wbi_img: result.data?.wbi_img,
+                    isLogin: result.data?.isLogin,
+                    uname: result.data?.uname,
+                  }
+                complete(result)
+              } catch {
+                complete(null, '接口未返回有效 JSON')
+              }
+            },
+            onerror: (err) =>
+              complete(
+                null,
+                `网络错误（${u.hostname}）${err?.error ? ' · ' + err.error : ''}，请检查脚本授权或网络`,
+              ),
+            ontimeout: () => complete(null, '请求超时'),
+          })
+          if (!settled) handle = current
+        } catch (error) {
+          complete(null, error?.message || '助手无法发起请求')
+        }
+      }
+      send(false)
     } catch {
       reply(null, '脚本拒绝此请求')
     }
